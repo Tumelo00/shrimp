@@ -1,13 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum Page: Hashable { case home, web(Service), room(UUID), files, accounts, archive }
+enum Page: Hashable { case home, web(Service), room(UUID), files, accounts, archive, settings, usage }
 enum Sheet: Identifiable {
-    case group(Archive?), source(Archive)
+    case group(Archive?), source(Archive), models(Room)
     var id: String {
         switch self {
         case .group(let source): return "group" + (source?.id ?? "")
         case .source(let source): return source.id
+        case .models(let room): return room.id.uuidString
         }
     }
 }
@@ -41,6 +42,42 @@ final class Workspace: ObservableObject {
     @Published var files: [URL] = []
     @Published var preview: URL?
     @Published var importing = false
+    @Published var history = HistoryIndex()
+    @Published var scanning = false
+    var combined: [Archive] { history.chats + sources }
+
+    func refreshHistory(force: Bool = false) {
+        guard !scanning, force || (history.scannedAt?.timeIntervalSinceNow ?? -120) < -60 else { return }
+        scanning = true
+        Task {
+            let result = await Task.detached(priority: .utility) { History.scan() }.value
+            history = result
+            scanning = false
+        }
+    }
+
+    func continueChat(_ source: Archive) {
+        let room = Room(title: source.title, members: [Member(service: source.service, role: "Asistan")], lines: source.lines)
+        do { try save(room); sheet = nil; page = .room(room.id) }
+        catch { issue = error.localizedDescription }
+    }
+
+    func configure(_ original: Room, automatic: Bool, rounds: Int) {
+        guard running != original.id, (1...5).contains(rounds) else { return }
+        var room = original
+        room.pending = []
+        room.awaitingDecision = false
+        room.automatic = automatic
+        room.rounds = rounds
+        do { try save(room) } catch { issue = error.localizedDescription }
+    }
+
+    func discuss(_ original: Room) {
+        guard running == nil else { return }
+        var room = original
+        do { try room.continueDiscussion(); start(room) }
+        catch { issue = error.localizedDescription }
+    }
     @Published var running: UUID?
     @Published var revision = 0
     @Published var drafts: [UUID:String] = [:]
@@ -58,18 +95,42 @@ final class Workspace: ObservableObject {
         }
     }
     typealias Respond = (Service, String) async throws -> String
-    private let respond: Respond
+    private let respond: Respond?
 
-    init(disk: Disk = .live, respond: @escaping Respond = { service, prompt in
+    var askImportant: Bool { UserDefaults.standard.object(forKey: "askImportant") as? Bool ?? true }
+
+    func reply(_ service: Service, prompt: String, model: String?) async throws -> String {
+        if let respond { return try await respond(service, prompt) }
         switch service.mode {
-        case .subscription: return try await LocalCLI.answer(service, prompt: prompt)
-        case .api: return try await API.answer(service, prompt: prompt)
+        case .subscription: return try await LocalCLI.answer(service, prompt: prompt, model: model)
+        case .api: return try await API.answer(service, prompt: prompt, model: model)
         case .manual: throw Problem("Elle aktarım seçili.")
         }
-    }) {
+    }
+
+    func answerDecision(_ original: Room, choice: String) {
+        guard running == nil else { return }
+        var room = original
+        do { try room.decide(choice); start(room) }
+        catch { issue = error.localizedDescription }
+    }
+
+    func applyModels(_ members: [Member], to id: UUID) throws {
+        guard var room = rooms.first(where: { $0.id == id }), members.map(\.id) == room.members.map(\.id),
+              members.allSatisfy({ $0.selectedModel.map(validModel) ?? true }) else {
+            throw Problem("Model kimliğini kontrol et.")
+        }
+        room.members = members
+        try save(room)
+    }
+
+    init(disk: Disk = .live, respond: Respond? = nil) {
         self.disk = disk
         self.respond = respond
         rooms = read("rooms.json")
+        for index in rooms.indices where rooms[index].automatic == nil && !rooms[index].pending.isEmpty {
+            rooms[index].automatic = false
+        }
         sources = read("imports.json")
         files = read("files.json")
         pinned = read("pins.json")
@@ -129,8 +190,9 @@ final class Workspace: ObservableObject {
         var room = original
         do {
             if let input { try room.begin(input) }
+            if room.awaitingDecision == true { return }
             if let manualText, let next = room.pending.first {
-                try room.accept(manualText, from: next)
+                try room.accept(manualText, from: next, ask: askImportant)
             }
             try save(room)
             if input != nil { drafts[room.id] = nil }
@@ -145,11 +207,20 @@ final class Workspace: ObservableObject {
                 while let service = room.pending.first {
                     try Task.checkCancellation()
                     if service.mode == .manual { return }
-                    let answer = try await respond(service, room.prompt())
+                    if let latest = rooms.first(where: { $0.id == room.id }) { room.members = latest.members }
+                    let selected = room.members.first(where: { $0.id == service })?.selectedModel
+                    let model = selected ?? (service.mode == .api ? service.model : nil)
+                    let answer = try await reply(service, prompt: room.prompt(ask: askImportant), model: model)
                     try Task.checkCancellation()
                     guard token == generation else { return }
-                    try room.accept(answer, from: service)
+                    if let latest = rooms.first(where: { $0.id == room.id }) { room.members = latest.members }
+                    try room.accept(answer, from: service, ask: askImportant, model: model)
                     try save(room)
+                    if room.awaitingDecision == true { return }
+                    await Task.yield()
+                    if room.isAutomatic && room.pending.count == room.members.count && respond == nil {
+                        try await Task.sleep(for: .seconds(2))
+                    }
                 }
             } catch {
                 if token == generation && !Task.isCancelled { issue = error.localizedDescription }
@@ -166,7 +237,7 @@ final class Workspace: ObservableObject {
 
     func importJSON() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
+        panel.allowedContentTypes = [.json, .zip]
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls

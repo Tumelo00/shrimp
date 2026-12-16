@@ -7,7 +7,8 @@ struct GroupSheet: View {
     @State private var source: Archive?
     @State private var pasted = ""
     @State private var title = ""
-    @State private var rounds = 1
+    @State private var rounds = 3
+    @State private var automatic = UserDefaults.standard.object(forKey: "continuous") as? Bool ?? true
     @State private var members = [Member(service: .claude, role: "Yazılımcı"), Member(service: .gpt, role: "Müdür")]
     @State private var search = ""
     @State private var failure = ""
@@ -47,7 +48,15 @@ struct GroupSheet: View {
                             Divider()
                             roster
                             Divider()
-                            Stepper("Otomatik tur sayısı  ·  \(rounds) tur, en fazla \(rounds * members.count) yanıt", value: $rounds, in: 1...5)
+                            Picker("Çalışma", selection: $automatic) {
+                                Text("Otomatik").tag(true)
+                                Text("Sabit tur").tag(false)
+                            }.pickerStyle(.segmented)
+                            if automatic {
+                                Text("Sen durdurana kadar ajanlar sırayla konuşur. Sabit sınır yok. API ücretleri veya ek kullanım birikebilir.").font(.callout)
+                            } else {
+                                Stepper("Sabit tur · \(rounds) tur, \(rounds * members.count) yanıt", value: $rounds, in: 1...5)
+                            }
                             Text("Gönder’e bastığında görev, son 48.000 karaktere kadar geçmiş ve ajan yanıtları listedeki sağlayıcılarla paylaşılır. Kullanım limitleri veya API ücretleri geçerli olabilir.")
                                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
@@ -105,14 +114,14 @@ struct GroupSheet: View {
             }
             Divider()
             Text("Sohbetlerinden ve arşivinden seç").font(.headline)
-            if s.sources.isEmpty && s.localSources.isEmpty {
-                Text("Henüz içe aktarılmış sohbet yok. JSON dosyalarını Sohbet arşivi ekranından ekleyebilirsin.").foregroundStyle(.secondary)
+            if s.combined.isEmpty && s.localSources.isEmpty {
+                Text("Henüz içe aktarılmış sohbet yok. ZIP veya JSON dosyalarını Sohbet arşivi ekranından ekleyebilirsin.").foregroundStyle(.secondary)
                 Button("Arşive git") { dismiss(); s.page = .archive }
             } else {
                 TextField("Başlık ara", text: $search).textFieldStyle(.roundedBorder)
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach((s.localSources + s.sources).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { item in
-                        Button(item.service.id + "  ·  " + item.title) { select(item) }.buttonStyle(.link)
+                    ForEach((s.localSources + s.combined).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { item in
+                        Button(item.origin + "  ·  " + item.title) { select(item) }.buttonStyle(.link)
                     }
                 }
             }
@@ -164,7 +173,7 @@ struct GroupSheet: View {
     func create() {
         var lines = source?.lines ?? []
         if let source, lines.isEmpty { lines = [Line(author: source.service.id + " · Alıntı", text: pasted.clean, service: source.service)] }
-        let room = Room(title: title.clean, members: members, lines: lines, rounds: rounds)
+        let room = Room(title: title.clean, members: members, lines: lines, rounds: rounds, automatic: automatic)
         do { try s.save(room); s.page = .room(room.id); dismiss() }
         catch { failure = error.localizedDescription }
     }
@@ -178,7 +187,7 @@ struct Transcript: View {
                 HStack {
                     if line.service == nil { Spacer(minLength: 50) }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(line.author).font(.caption2).foregroundStyle(.secondary)
+                        Text(line.author + (line.model.map { " · " + $0 } ?? "")).font(.caption2).foregroundStyle(.secondary)
                         if line.service == nil { Text(verbatim: line.text).textSelection(.enabled) }
                         else { RichText(line.text) }
                     }
@@ -202,8 +211,11 @@ struct Chat: View {
     @EnvironmentObject var s: Workspace
     let room: Room
     var active: Bool { s.running == room.id }
+    @State private var decision = ""
+    @State private var stopText = ""
     var body: some View {
         VStack(spacing: 0) {
+            if room.members.count > 1 { DiscussionBar(room: room); Divider() }
             if room.lines.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "sparkles").font(.system(size: 34)).foregroundStyle(.secondary)
@@ -223,12 +235,22 @@ struct Chat: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                if let next = room.pending.first {
+                if room.awaitingDecision == true {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Önemli karar bekleniyor", systemImage: "hand.raised").fontWeight(.semibold)
+                        TextField("Kararını yaz veya aşağıdan seç", text: $decision).textFieldStyle(.roundedBorder)
+                        HStack {
+                            Button("Öneriyi onayla") { s.answerDecision(room, choice: "Öneriyi onaylıyorum. Çalışmayı sürdür.") }
+                            Button("Alternatif üret") { s.answerDecision(room, choice: "Öneriyi reddediyorum. Başka bir çözüm üret.") }
+                            Button("Kararı ilet") { s.answerDecision(room, choice: decision); decision = "" }.disabled(decision.clean.isEmpty)
+                        }
+                    }.disabled(s.running != nil)
+                } else if let next = room.pending.first {
                     HStack {
                         if active { ProgressView().controlSize(.small) }
-                        Text("\(next.id) \(active ? "yanıtlıyor" : "bekliyor") · \(room.pending.count) yanıt kaldı")
+                        Text("\(next.id) \(active ? "yanıtlıyor" : "bekliyor")" + (room.isAutomatic ? "" : " · \(room.pending.count) yanıt kaldı"))
                         Spacer()
-                        if active { Button { s.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.red) }.buttonStyle(.plain).help("Durdur") }
+                        if active { Button { s.stop() } label: { Label("Durdur", systemImage: "stop.circle.fill") }.tint(.red).keyboardShortcut(.escape, modifiers: []) }
                         else if next.mode == .manual {
                             Button("Görevi kopyala") { if let text = try? room.prompt() { copyText(text) } }
                             Button(next.id + " aç") { s.openWebsite(next) }
@@ -241,7 +263,17 @@ struct Chat: View {
                             .disabled(s.running != nil || (s.manual[room.id] ?? "").clean.isEmpty)
                     }
                 }
-                if !active {
+                if active && room.isAutomatic {
+                    TextField("Durdurmak için dur yazıp Enter’a bas veya Esc kullan.", text: $stopText)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            if ["dur", "durdur", "stop", "/stop"].contains(stopText.clean.lowercased()) {
+                                s.stop()
+                                stopText = ""
+                            }
+                        }
+                }
+                if !active && room.awaitingDecision != true {
                     HStack(alignment: .bottom, spacing: 8) {
                         TextField("Bir mesaj yaz…", text: Binding(get: { s.drafts[room.id] ?? "" }, set: { s.drafts[room.id] = $0 }), axis: .vertical)
                             .textFieldStyle(.plain).lineLimit(1...6).padding(8)
@@ -273,11 +305,14 @@ struct Chat: View {
                     Spacer()
                     Button("Ajan ekle") { group() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                         .disabled(active)
-                    Button(room.members.map { $0.id.id }.joined(separator: " · ")) { s.page = .accounts }
-                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                    Text("\(room.rounds) tur").font(.caption).foregroundStyle(.secondary)
+                    Button { s.sheet = .models(room) } label: {
+                        Label("Modeller", systemImage: "slider.horizontal.3")
+                    }.controlSize(.small)
+                    Text(room.members.map { $0.selectedModel ?? $0.id.id }.joined(separator: " · "))
+                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+
                 }
-                if room.members.count > 1 || !room.pending.isEmpty {
+                if room.awaitingDecision != true && (room.members.count > 1 || !room.pending.isEmpty) {
                     Text(room.pending.isEmpty ? "Görev ve son 48.000 karaktere kadar geçmiş seçilen ajanlarla paylaşılır." : active ? "Yanıtlar sırayla kaydediliyor." : "Yeni görev bekleyen sırayı değiştirir. Önceki mesajlar korunur.")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
@@ -289,5 +324,42 @@ struct Chat: View {
     func group() {
         if let source = s.localSources.first(where: { $0.id == room.id.uuidString }) { s.sheet = .group(source) }
         else { s.sheet = .group(nil) }
+    }
+}
+
+struct DiscussionBar: View {
+    @EnvironmentObject var s: Workspace
+    let room: Room
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                Menu {
+                    Button("Otomatik · ben durdurana kadar") { s.configure(room, automatic: true, rounds: room.rounds) }
+                    Divider()
+                    ForEach(1...5, id: \.self) { count in
+                        Button("\(count) sabit tur · \(count * room.members.count) yanıt") {
+                            s.configure(room, automatic: false, rounds: count)
+                        }
+                    }
+                } label: {
+                    Label(room.isAutomatic ? "Otomatik" : "\(room.rounds) sabit tur", systemImage: "arrow.triangle.2.circlepath")
+                }.fixedSize().disabled(s.running == room.id || room.awaitingDecision == true)
+                if !room.pending.isEmpty {
+                    Text("Tur \(room.roundNumber)").monospacedDigit()
+                }
+                Spacer()
+                if room.pending.isEmpty && !room.goal.isEmpty {
+                    Button("Tartışmayı sürdür") { s.discuss(room) }.disabled(s.running != nil)
+                        .help("Aynı görevi yeniden yazmadan seçili ayarla başlat")
+                }
+            }
+            let manual = room.members.filter { $0.id.mode == .manual }.map { $0.id.id }
+            if !manual.isEmpty {
+                Text(manual.joined(separator: ", ") + " elle aktarımda. Kesintisiz ilerlemek için Hesaplar’dan otomatik bir bağlantı seç.").foregroundStyle(.orange).font(.caption)
+            } else {
+                Text(room.isAutomatic ? "Sen durdurana kadar sürer · Önemli kararlarda " + (s.askImportant ? "sorar" : "sormaz") + " · Ek kullanım ücreti oluşabilir" : "Her turda her ajan bir kez konuşur · \(room.maximumAnswers) yanıt")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 9).background(.bar)
     }
 }

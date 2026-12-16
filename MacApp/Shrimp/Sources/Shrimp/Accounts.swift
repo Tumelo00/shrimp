@@ -109,10 +109,10 @@ struct Archives: View {
             HStack {
                 Text("Sohbet arşivi").font(.title.bold())
                 Spacer()
-                if s.importing { ProgressView().controlSize(.small) }
-                Button("JSON içe aktar…") { s.importJSON() }.buttonStyle(.borderedProminent).disabled(s.importing)
+                RefreshHistory()
+                ImportTools(service: nil)
             }
-            Text("ChatGPT veya Claude veri dışa aktarımındaki ZIP’i açıp conversations JSON dosyalarını seç. Kopyalar bu Mac’te tutulur. İçe aktarma gruplara mesaj göndermez.")
+            Text("Claude Code ve Codex oturumları bu Mac’ten okunur. Web sohbetlerini eklemek için hesabının veri arşivini seç. Bir konuşmayı sürdürmek Shrimp’te bağımsız bir kopya oluşturur.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 TextField("Sohbet ara", text: $search).textFieldStyle(.roundedBorder)
@@ -122,19 +122,10 @@ struct Archives: View {
                     Text("ChatGPT").tag(Service?.some(.gpt))
                 }.labelsHidden().frame(width: 160)
             }
-            List(s.sources.filter { (filter == nil || $0.service == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }) { item in
-                HStack {
-                    Badge(service: item.service)
-                    Button { s.sheet = .source(item) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).fontWeight(.medium).lineLimit(1)
-                            Text("\(item.service.id) · \(item.lines.count) mesaj").font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Button("Grup kur") { s.sheet = .group(item) }
-                }.padding(.vertical, 5).contextMenu { Button("Arşivden kaldır") { s.forget(item) } }
+            List(s.combined.filter { (filter == nil || $0.service == filter) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }) { item in
+                ArchiveRow(item: item)
             }.listStyle(.inset)
-        }.padding(24).navigationTitle("Sohbet arşivi")
+        }.padding(24).navigationTitle("Sohbet arşivi").onAppear { s.refreshHistory() }
     }
 }
 
@@ -146,10 +137,70 @@ struct HistorySheet: View {
             HStack {
                 Text(source.title).font(.headline).lineLimit(1)
                 Spacer()
+                Button("Shrimp’te sürdür") { s.continueChat(source) }
                 Button("Kapat") { s.sheet = nil }.keyboardShortcut(.cancelAction)
                 Button("Grup kur") { s.sheet = .group(source) }.buttonStyle(.borderedProminent)
             }.padding()
             ScrollView { Transcript(lines: source.lines) }
         }.frame(width: 650, height: 570)
+    }
+}
+
+struct ArchiveRow: View {
+    @EnvironmentObject var s: Workspace
+    let item: Archive
+    var body: some View {
+        HStack(spacing: 10) {
+            Badge(service: item.service)
+            Button { s.sheet = .source(item) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title).fontWeight(.medium).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text("\(item.origin) · \(item.lines.count) mesaj")
+                        if let date = item.modified {
+                            Text("·")
+                            Text(date, style: .date)
+                        }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button("Sürdür") { s.continueChat(item) }.help("Shrimp’te bir kopyayla devam et")
+            Button("Grup kur") { s.sheet = .group(item) }
+        }.padding(.vertical, 5).contextMenu {
+            Button("Mesajları görüntüle") { s.sheet = .source(item) }
+            if item.modified == nil { Button("Arşivden kaldır") { s.forget(item) } }
+        }
+    }
+}
+
+struct RefreshHistory: View {
+    @EnvironmentObject var s: Workspace
+    var body: some View {
+        if s.scanning { ProgressView().controlSize(.small) }
+        if !s.history.warnings.isEmpty {
+            Button { s.issue = s.history.warnings.joined(separator: "\n") } label: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+        Button { s.refreshHistory(force: true) } label: {
+            Label("Yenile", systemImage: "arrow.clockwise")
+        }.disabled(s.scanning)
+    }
+}
+
+struct ImportTools: View {
+    @EnvironmentObject var s: Workspace
+    let service: Service?
+    var body: some View {
+        HStack {
+            if s.importing { ProgressView().controlSize(.small) }
+            Button("ZIP veya JSON ekle…") { s.importJSON() }.disabled(s.importing)
+            if let service {
+                let address = service == .gpt
+                    ? "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data"
+                    : "https://support.claude.com/en/articles/9450526-export-your-claude-data"
+                Link("Arşiv nasıl alınır?", destination: URL(string: address)!)
+            }
+        }
     }
 }

@@ -34,6 +34,8 @@ struct ShrimpApp: App {
         Window("Shrimp", id: "workspace") {
             Shell().environmentObject(store)
                 .frame(minWidth: 1000, minHeight: 640)
+                .task { store.refreshHistory() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.refreshHistory() }
                 .onOpenURL { url in if url.isFileURL { store.addFiles([url]) } }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in store.stop() }
         }
@@ -89,6 +91,7 @@ struct Shell: View {
             switch sheet {
             case .group(let source): GroupSheet(source: source)
             case .source(let source): HistorySheet(source: source)
+            case .models(let room): ModelsSheet(room: room)
             }
         }
         .alert("Shrimp", isPresented: Binding(get: { s.issue != nil }, set: { if !$0 { s.issue = nil } })) {
@@ -103,6 +106,8 @@ struct Shell: View {
     @ViewBuilder var detail: some View {
         switch s.page {
         case .accounts: Accounts()
+        case .usage: UsagePage()
+        case .settings: PreferencesPage()
         case .files: FilesPage()
         case .archive: Archives()
         case .web(let service): Platform(service: service).id(service)
@@ -151,11 +156,12 @@ struct ClassicSidebar: View {
     @EnvironmentObject var s: Workspace
     @Binding var deletion: Room?
     @State private var query = ""
+    @AppStorage("showMac") private var showMac = true
 
     var body: some View {
         VStack(spacing: 0) {
-            MacCard()
-            ActivityCard()
+            if showMac { MacCard() }
+
             List(selection: $s.page) {
                 Section("Genel") {
                     Button { s.newChat(s.current) } label: {
@@ -168,11 +174,13 @@ struct ClassicSidebar: View {
                     }.buttonStyle(.plain)
                     Label("Sohbet Arşivi", systemImage: "clock.arrow.circlepath").tag(Page.archive)
                     Label("Dosya Gezgini", systemImage: "folder").tag(Page.files)
-                    Label("Hesaplar", systemImage: "person.crop.circle").tag(Page.accounts)
+
                 }
                 Section("Platformlar") {
                     ForEach(Service.allCases) { service in
-                        Label(service.id, systemImage: service.symbol).tag(Page.web(service))
+                        Label(service.id, systemImage: service.symbol)
+                            .badge(s.combined.filter { $0.service == service }.count)
+                            .tag(Page.web(service))
                     }
                 }
                 if !s.pinned.isEmpty {
@@ -186,6 +194,20 @@ struct ClassicSidebar: View {
                     ForEach(s.rooms.filter { !s.pinned.contains($0.id) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }) { row($0) }
                 }
             }.listStyle(.sidebar)
+            Divider()
+            Menu {
+                Button("Hesaplar", systemImage: "person.crop.circle") { s.page = .accounts }
+                Button("Kullanım", systemImage: "chart.bar") { s.page = .usage }
+                Button("Ayarlar", systemImage: "gearshape") { s.page = .settings }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(.secondary)
+                    Text("Hesap").fontWeight(.medium)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+
         }
     }
 
@@ -271,7 +293,10 @@ struct Platform: View {
                 }.buttonStyle(.borderedProminent)
             }.padding(10).background(.bar)
             Divider()
-            TextField("Sohbet ara", text: $search).textFieldStyle(.roundedBorder).padding(12)
+            HStack {
+                TextField("Sohbet ara", text: $search).textFieldStyle(.roundedBorder)
+                if service != .gemini { RefreshHistory() }
+            }.padding(12)
             List {
                 Section("Shrimp") {
                     let rooms = s.rooms.filter { $0.members.map(\.id).contains(service) && matches($0.title) }
@@ -280,20 +305,24 @@ struct Platform: View {
                         Button(room.title.isEmpty ? "Yeni Sohbet" : room.title) { s.page = .room(room.id) }.buttonStyle(.plain)
                     }
                 }
-                Section("İçe aktarılanlar") {
-                    let sources = s.sources.filter { $0.service == service && matches($0.title) }
-                    if sources.isEmpty { Text("Web geçmişin tarayıcıda açılır. Sohbet metnini yapıştırabilir veya arşivini içe aktarabilirsin.").foregroundStyle(.secondary) }
-                    ForEach(sources) { item in
-                        HStack {
-                            Button(item.title) { s.sheet = .source(item) }.buttonStyle(.plain)
-                            Spacer()
-                            Button("Grup kur") { s.sheet = .group(item) }
-                        }
+                if service != .gemini {
+                    let sessions = s.history.chats.filter { $0.service == service && matches($0.title) }
+                    Section("\(service.client) · Bu Mac’teki oturumlar (\(sessions.count))") {
+                        if sessions.isEmpty && !s.scanning { Text("Eşleşen yerel oturum yok.").foregroundStyle(.secondary) }
+                        ForEach(sessions) { item in ArchiveRow(item: item) }
                     }
-                    if service != .gemini { Button("JSON içe aktar…") { s.importJSON() }.disabled(s.importing) }
+                    let sources = s.sources.filter { $0.service == service && matches($0.title) }
+                    Section("Web sohbetleri · İçe aktarılanlar (\(sources.count))") {
+                        if sources.isEmpty {
+                            Text("Web geçmişi ayrı tutulur. Hesabından indirdiğin ZIP veya JSON arşivini buraya ekleyebilirsin.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(sources) { item in ArchiveRow(item: item) }
+                        ImportTools(service: service)
+                    }
                 }
             }
-        }.navigationTitle(service.id).onAppear { s.current = service }
+        }.navigationTitle(service.id).onAppear { s.current = service; s.refreshHistory() }
     }
     func matches(_ title: String) -> Bool { search.isEmpty || title.localizedCaseInsensitiveContains(search) }
 }

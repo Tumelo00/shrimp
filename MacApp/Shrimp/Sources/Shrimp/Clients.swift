@@ -1,6 +1,10 @@
 import Foundation
 import Security
 
+func validModel(_ id: String) -> Bool {
+    id.count <= 120 && id.range(of: #"^[a-zA-Z0-9][a-zA-Z0-9._-]*$"#, options: .regularExpression) != nil
+}
+
 enum Mode: String, CaseIterable, Identifiable {
     case subscription = "Abonelik", api = "API", manual = "Elle aktar"
     var id: String { rawValue }
@@ -39,6 +43,13 @@ enum Vault {
             if status == errSecItemNotFound { return }
         }
         guard status == errSecSuccess else { throw Problem("Anahtar Zinciri hatası (\(status)).") }
+    }
+
+    static func exists(_ service: Service) -> Bool {
+        var lookup = query(service)
+        lookup[kSecReturnAttributes as String] = true
+        var value: CFTypeRef?
+        return SecItemCopyMatching(lookup as CFDictionary, &value) == errSecSuccess
     }
 
     static func read(_ service: Service) throws -> String {
@@ -93,18 +104,31 @@ enum LocalCLI {
         }
     }
 
-    static func answer(_ service: Service, prompt: String) async throws -> String {
+    static func answer(_ service: Service, prompt: String, model: String? = nil) async throws -> String {
         guard try await status(service) else { throw Problem("\(service.client) abonelik oturumu bulunamadı. Hesaplar'dan giriş yap.") }
-        let args = service == .gpt
+        var args = service == .gpt
             ? ["exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only",
                "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "hooks",
                "-c", "web_search=\"disabled\"", "--color", "never", "-"]
             : ["-p", "--output-format", "text", "--safe-mode", "--restricted", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+        if let model, !model.isEmpty {
+            guard validModel(model) else { throw Problem("Geçersiz model kimliği.") }
+            args.insert(contentsOf: ["--model", model], at: 1)
+        }
         let result = try await call(find(service), args, input: prompt, timeout: 240)
         guard result.code == 0, !result.text.clean.isEmpty else {
             throw Problem("\(service.client) yanıt vermedi (\(result.code)). Girişi, sürümü ve kullanım limitini kontrol et. API'ye geçilmedi.")
         }
         return result.text.clean
+    }
+
+    static var environment: [String:String] {
+        // In particular, do not inherit API keys or endpoint overrides from the shell.
+        let keep = ["HOME","TMPDIR","USER","LOGNAME","LANG","LC_ALL","__CF_USER_TEXT_ENCODING"]
+        var env = ProcessInfo.processInfo.environment.filter { keep.contains($0.key) }
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["NO_COLOR"] = "1"
+        return env
     }
 
     struct Result { let code: Int32; let text: String }
@@ -118,12 +142,7 @@ enum LocalCLI {
         job.executableURL = executable
         job.arguments = args
         job.currentDirectoryURL = folder
-        // In particular, do not inherit API keys or endpoint overrides from the shell.
-        let keep = ["HOME","TMPDIR","USER","LOGNAME","LANG","LC_ALL","__CF_USER_TEXT_ENCODING"]
-        var env = ProcessInfo.processInfo.environment.filter { keep.contains($0.key) }
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["NO_COLOR"] = "1"
-        job.environment = env
+        job.environment = environment
         let output = folder.appendingPathComponent("stdout")
         try Data().write(to: output)
         let handle = try FileHandle(forWritingTo: output)
@@ -209,8 +228,8 @@ enum API {
         return text
     }
 
-    static func answer(_ service: Service, prompt: String) async throws -> String {
-        let req = try request(service, model: service.model, key: Vault.read(service), prompt: prompt)
+    static func answer(_ service: Service, prompt: String, model: String? = nil) async throws -> String {
+        let req = try request(service, model: model ?? service.model, key: Vault.read(service), prompt: prompt)
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: req)

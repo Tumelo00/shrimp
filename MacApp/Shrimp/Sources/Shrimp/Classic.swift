@@ -200,7 +200,7 @@ struct MacCard: View {
                     Divider()
                     HStack(spacing: 8) {
                         PowerButton(icon: "arrow.clockwise", label: "Yenile", tint: .orange) { stats.update() }
-                        PowerButton(icon: "person.crop.circle", label: "Hesaplar", tint: .blue) { s.page = .accounts }
+                        PowerButton(icon: "chart.bar", label: "Kullanım", tint: .blue) { s.page = .usage }
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 12)
@@ -224,34 +224,3 @@ extension View {
     }
 }
 
-struct ActivityCard: View {
-    @EnvironmentObject var s: Workspace
-    @State private var expanded = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles").font(.callout).foregroundStyle(coral)
-                    Text("Ajan Kullanımı").fontWeight(.semibold)
-                    Spacer()
-                    if s.running != nil { ProgressView().controlSize(.small) }
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.horizontal, 12).padding(.vertical, 10)
-            if let room = s.rooms.first(where: { $0.id == s.running }) {
-                let total = max(1, room.members.count * room.rounds)
-                ProgressView(value: Double(total - room.pending.count) / Double(total))
-                    .tint(coral).padding(.horizontal, 12).padding(.bottom, 10)
-            }
-            if expanded {
-                HStack {
-                    UsageStat(title: "Sohbet", value: "\(s.rooms.count)")
-                    UsageStat(title: "Mesaj", value: "\(s.rooms.reduce(0) { $0 + $1.lines.count })")
-                    UsageStat(title: "Bekleyen", value: "\(s.rooms.reduce(0) { $0 + $1.pending.count })")
-                }.padding(.bottom, 12)
-            }
-        }.classicCard()
-    }
-}
