@@ -1,70 +1,41 @@
-# 🦐 Shrimp — Mac'ten uzak Claude Code
+# 🦐 Shrimp
 
-Mac'ten, Tailscale üzerinden Windows PC'nizdeki **Claude Code**'u kullanın.
-Claude gerçekte PC'de çalışır; arayüz Mac'te native bir uygulamadır (**Shrimp**).
+Mac’te Claude, ChatGPT ve Gemini sohbetlerini yönetmek ve birden fazla ajana sırayla görev vermek için SwiftUI uygulaması. Bu dalın ana uygulaması [MacApp/Shrimp](MacApp/Shrimp). Windows hizmeti ve Tailscale gerekmez.
 
-- **Sol panel:** PC durumu (CPU/RAM/disk + uzaktan güç), Claude kullanım %'si, projeleriniz ve sohbet geçmişiniz
-- **Sağ panel:** tam terminal (Claude Code TUI) — tek tıkla açılır
-- Uygulamayı kapatınca PC'deki oturumlar korunur; tekrar açınca kaldığınız yerden devam
+## Kurulum
 
-| Parça | Nerede | Ad |
-|---|---|---|
-| [`agent/`](agent/) | Windows PC | **Shrimp Service** (Node.js ajanı) |
-| [`MacApp/ClaudeRemote/`](MacApp/ClaudeRemote/) | Mac | **Shrimp** (SwiftUI uygulaması) |
+macOS 14 veya üzeri ve güncel Xcode ile depo kökünden çalıştırın.
 
-## Gereksinimler (her kullanıcı kendi hesabıyla)
-- **Tailscale** — Mac ve PC aynı hesapta (ücretsiz): https://tailscale.com
-- **Claude Code** — PC'de kurulu ve giriş yapılmış (kendi Claude/Anthropic hesabınız):
-  `npm i -g @anthropic-ai/claude-code` → `claude` (bir kez giriş)
-- **Node.js** (PC) ve **Xcode/Swift** (Mac, derlemek için)
-
-> Bu depo kimsenin kişisel verisini içermez. Token her kurulumda **sizin PC'nizde**
-> üretilir (`~/.claude-remote/config.json`), repoya girmez.
-
-## Kurulum (en kolay yol)
-
-### 1) Mac (Shrimp)
-1. [**Releases**](https://github.com/Tumelo00/shrimp/releases) → **Shrimp-Kurulum.dmg** indir.
-2. DMG'ye **sağ tık → Aç** (imzasız olduğu için çift-tık macOS tarafından engellenir).
-3. Açılan pencerede **Shrimp Kurulum**'u **Applications**'a sürükle → **sağ tık → Aç**.
-   Shrimp'i indirir, kurar, başlatır ve kendini temizler.
-
-### 2) PC (Windows Agent) — tek komut
-PowerShell'i **Yönetici olarak** aç ve yapıştır:
-```powershell
-irm https://raw.githubusercontent.com/Tumelo00/shrimp/main/agent/install.ps1 | iex
+```sh
+cd MacApp/Shrimp
+swift test
+bash build_app.sh
+open dist/Shrimp.app
 ```
-Node.js + agent'ı kurar, boot'ta otomatik başlayan servisi kaydeder, başlatır ve bir
-**eşleştirme kodu** yazar.
 
-### 3) Eşleştir
-Shrimp'in kurulum sihirbazında eşleştirme kodunu yapıştır → bağlanır. Bitti.
+Uygulama yerel olarak imzalanır. Betik var olan bir Shrimp.app paketinin üzerine yazmaz. İlk parametreyle farklı bir çıkış klasörü verebilirsiniz. Önceki [Windows istemcisi](MacApp/ClaudeRemote) ve [hizmeti](agent) depoda duruyor. Eski sürümün yükleyicisi bu uygulamayı kurmaz.
 
-> **Gereksinimler (install.ps1 eksikse uyarır):** PC'de **Claude Code** (kurulu + kendi
-> hesabınla giriş: `npm i -g @anthropic-ai/claude-code`) ve **Tailscale** (Mac+PC aynı hesap).
+## Hesaplar
 
----
-<details><summary>Kaynaktan derleme (geliştirici)</summary>
+**Hesaplar** bölümünde her platformun grup ve tekli sohbet bağlantısı seçilir. Web hesabı ve yerel istemci oturumu birbirinden bağımsızdır. Yerleşik web tarayıcısı yoktur.
 
-**PC:** `cd agent && powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
-**Mac:** `cd MacApp/ClaudeRemote && bash build_app.sh && open ~/Applications/Shrimp.app`
-</details>
+| Platform | Abonelik | Alternatif |
+| --- | --- | --- |
+| Claude | Yerel Claude Code ile tarayıcıda giriş | Anthropic API veya elle aktarım |
+| ChatGPT | Yerel Codex ile tarayıcıda giriş | OpenAI API veya elle aktarım |
+| Gemini | Web hesabına tarayıcıdan erişim | Gemini API veya elle aktarım |
 
-## Özellikler
-- 🖥️ **PC kartı:** CPU/RAM/disk canlı + **Uyandır (WOL) / Yeniden Başlat / Uyku**
-- ✦ **Claude kullanım %'si** (5 saatlik pencere, Claude Desktop tarzı bar)
-- 💬 **Sohbet geçmişi:** eski sohbetleri okuma + tek tıkla **devam ettirme** (`claude --resume`)
-- ⚡ **Tek tık Claude başlat** (proje seçimli)
-- 📁 **Dosya gezgini** (PC dosyaları, salt-okunur)
-- 🔔 **Bildirimler:** bağlantı/güç olayları için sistem bildirimi + uygulama içi toast
-- 🔄 **Oto-bağlan + oturum koruma:** kapatıp açınca terminaller kaldığı yerden
+- Abonelikte güncel [Claude Code](https://code.claude.com/docs/en/authentication) veya [Codex](https://developers.openai.com/codex/auth) kurulu olmalı. Uygulama standart kurulum yollarını ve masaüstü uygulamalarındaki bilinen istemci yollarını kontrol eder. Paket içindeki yollar sürüme göre değişebilir. Giriş sayfası açılmazsa Terminal'de ilgili istemcinin `claude auth login --claudeai` veya `codex login` komutunu çalıştırıp **Oturumu kontrol et** seçeneğini kullanın.
+- Shrimp yerel istemcileri çalıştırır. Kimlik bilgilerini istemciler yönetir. İstemcinin plan uygunluğu, kullanım sınırları, açık ek kullanım ayarları ve [sağlayıcı koşulları](https://code.claude.com/docs/en/legal-and-compliance) geçerlidir. Tekrar giriş aynı Mac’teki istemcinin hesabını değiştirebilir.
+- API isteğe bağlıdır. Model kimliği düzenlenebilir. Anahtarlar macOS Anahtar Zinciri’nde tutulur. Abonelik başarısız olursa uygulama API’ye geçmez.
 
-## Notlar
-- **WOL** (Uyandır): PC ve Mac aynı yerel ağda olmalı, PC'nin BIOS/NIC'inde WOL açık olmalı.
-- **Watchdog:** ajan boot + logon'da otomatik başlar (oturum açılmadan da çalışır),
-  Mac kapanınca PC'deki oturumları kaydeder.
-- Ayrıntılı mimari: [PLAN.md](PLAN.md).
+## Kullanım
 
-## Lisans / gizlilik
-Kişisel token, oturum transkriptleri ve yapılandırma **repoya dahil değildir**
-(`.gitignore` ile korunur). Herkes kendi Claude hesabıyla, kendi PC'sinde kullanır.
+1. **Yeni Sohbet** ile tek bir ajan seçin. **Ajan ekle** o konuşmanın kopyasından grup kurar. **Grup Ajan** menüsünden de yeni veya mevcut sohbeti seçebilirsiniz.
+2. Platform sayfası Shrimp sohbetlerini ve içe aktarılan geçmişi listeler. Buluttaki geçmiş varsayılan tarayıcıda açılır. Oturum açmak tüm web sohbetlerini eşitlemez. [ChatGPT](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) veya [Claude](https://support.claude.com/en/articles/9450526-export-your-claude-data) veri arşivini açın. **Sohbet Arşivi** üzerinden conversations JSON dosyalarını seçin (dosya başına en fazla 150 MB). Tek bir konuşma için **Gruba aktar** alanına istediğiniz metni yapıştırabilirsiniz. İçe aktarma metin tabanlıdır. ChatGPT’de etkin dal alınır. Ekler ve orijinal web sohbetindeki sonraki değişiklikler taşınmaz.
+3. En az iki farklı ajanı, rollerini, sıralarını ve 1–5 turu seçin. Üyeler sırayla yanıt verir. Her istekte görev, roller ve en son yaklaşık 48.000 karakter o sıradaki sağlayıcıya iletilir. Paylaşmadan önce özel bilgileri çıkarın. Görev yalnızca mesaj gönderildiğinde başlar. Ajanların görevi metin üretmektir. Kod çalıştırma ve otomatik proje düzenleme bu akışta yer almaz.
+4. **Durdur** kalan sırayı korur. **Devam et** bekleyen ajandan sürdürür. Elle aktarımda görevi kopyalayın, web sohbetine gönderin ve yanıtı geri yapıştırın. Sağlayıcıya ulaşmış bir isteğin kullanımı iptal sonrasında da sayılabilir.
+5. **Dosya Gezgini** içinden İndirilenler’i açın, dosyayı sürükleyin veya Finder’da Shrimp ile açın. Önizleme biçimleri sistemdeki Quick Look desteğine bağlıdır. Bu dosyalar ajanlara otomatik gönderilmez.
+
+Yerel konuşmalar, arşiv, sabitlenen sohbetlerin kimlikleri ve dosya yolları kullanıcının Application Support klasöründe JSON olarak saklanır. Ek uygulama şifrelemesi yoktur. Sağ tıklayarak yerel kaydı kaldırabilirsiniz. Diskteki özgün dosya, web sohbeti ve başka gruplara alınmış kopyalar silinmez.
+

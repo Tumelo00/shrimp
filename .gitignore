@@ -34,3 +34,10 @@ Thumbs.db
 
 # tsnet derlenen binary (build sirasinda uretilir)
 tsnet-helper/shrimp-tsnet
+
+# Native Shrimp
+MacApp/Shrimp/.build/
+MacApp/Shrimp/.swiftpm/
+MacApp/Shrimp/dist/
+MacApp/Shrimp/Package.resolved
+
